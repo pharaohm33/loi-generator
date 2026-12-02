@@ -4502,6 +4502,7 @@ function generateSubjectToLOI() {
   const roleBlock = acPartners.length
     ? `${H('ROLE OF THE ACQUISITION CORRESPONDENTS:')}\n${esc(acName)} and ${acPartners.map(esc).join(' and ')} act together, under the same title, as Acquisition Correspondents on this transaction. Their job is to source an end buyer for the property on the terms in this letter and to bring that buyer to closing. They do not guarantee a sale, and nothing here obligates anyone to close until a Purchase and Sale Agreement is signed.\n\n`
     : '';
+  const psaBlock = `${H('PURCHASE AGREEMENT:')}\nThis letter is a non-binding expression of terms. The end buyer that closes will sign a formal Purchase and Sale Agreement directly with seller on these terms, and nothing is binding on anyone until that agreement is signed.\n\n`;
   const feeLines = [];
   if (assignPct > 0) feeLines.push(`Assignment fee: ${assignPct}%${pp > 0 ? ' (' + D(pp * assignPct / 100) + ')' : ''} of the purchase price${assignName ? ', payable to ' + esc(assignName) : ''}, as its own line inside the all-in purchase price, paid at closing through escrow.`);
   if (acqPct > 0)    feeLines.push(`Acquisition fee: ${acqPct}%${pp > 0 ? ' (' + D(pp * acqPct / 100) + ')' : ''} of the purchase price, payable to ${esc(acName)}, as its own line inside the all-in purchase price, paid at closing through escrow.`);
@@ -4635,7 +4636,7 @@ Seller's mortgage obligation and credit are protected through the following mech
 • All property taxes and insurance will be maintained current by buyer. Evidence of insurance naming seller as additional insured will be provided at closing and renewed annually.
 • Seller may request servicer payment statements at any time.
 
-${roleBlock}${guaranteeBlock}${H('DUE DILIGENCE & CLOSING:')}
+${roleBlock}${psaBlock}${guaranteeBlock}${H('DUE DILIGENCE & CLOSING:')}
 Closing: Within 30 days of signed Purchase and Sale Agreement.
 Due diligence period: Buyer requests a reasonable inspection and review period.
 Buyer contingency: Subject to final verification of existing loan terms, payoff statement, and title review.
