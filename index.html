@@ -1030,6 +1030,29 @@ input:focus, select:focus { border-color: #111; background: #fff; }
         <input type="text" id="sub_servicer" placeholder="TBD">
       </div>
     </div>
+    <div class="row cols-2">
+      <div class="field loi">
+        <label><span class="loi-dot"></span> Assignment Fee (% of price) <span class="loi-tag">→ LOI</span></label>
+        <div class="suffix-wrap"><input type="number" id="sub_fee_assign_pct" placeholder="blank = none" step="0.25" min="0" max="20"><span>%</span></div>
+        <div style="font-size:10px;color:#888;margin-top:2px;">Its own line INSIDE the all-in price, paid at closing through escrow (not added on top of the price).</div>
+      </div>
+      <div class="field loi">
+        <label><span class="loi-dot"></span> Assignment Fee Paid To</label>
+        <input type="text" id="sub_fee_assign_name" placeholder="e.g. the assignor and its partner">
+      </div>
+      <div class="field loi">
+        <label><span class="loi-dot"></span> Loan Maturity (buyer sells or refinances before) <span class="loi-tag">→ LOI</span></label>
+        <input type="text" id="sub_maturity" placeholder="e.g. October 1, 2029">
+      </div>
+      <div class="field loi">
+        <label><span class="loi-dot"></span> Buyer Personal Guarantee &amp; Liability Deferral <span class="loi-tag">→ LOI</span></label>
+        <select id="sub_guarantee"><option value="">Off</option><option value="on">On: buyer personally guarantees the existing debt</option></select>
+      </div>
+      <div class="field loi">
+        <label><span class="loi-dot"></span> Non-Exclusive: Seller May Take a Cash Offer <span class="loi-tag">→ LOI</span></label>
+        <select id="sub_nonexcl"><option value="">Off (standard wording)</option><option value="cash_until_closing">On: seller may take a cash offer until closing, no time limit</option></select>
+      </div>
+    </div>
   </div>
 
   <!-- CLOSING COSTS -->
@@ -4461,8 +4484,38 @@ function generateSubjectToLOI() {
   const cacLine  = subCac > 0 ? `Cash to Seller at Closing: ${D(subCac)}\n`   : '';
   const agentLine = getAgentFeeLine(pp) ? getAgentFeeLine(pp) + '\n' : '';
 
+  // The all-in price: the seller's loans stay in place and the fees below come out of the SAME total (they are not added on top of it).
+  const assignPct  = g('sub_fee_assign_pct');
+  const assignName = s('sub_fee_assign_name');
+  const acqPct     = (acqFeeBasis === 'purchase_price') ? g('acq_pct') : 0;
+  const maturity  = s('sub_maturity');
+  const maturityBlock = maturity
+    ? `${H('EXIT BEFORE THE LOANS MATURE:')}\nThe existing loans mature on ${esc(maturity)}. Buyer will sell or refinance the property and pay off both existing loans in full before that date. Buyer does not need to assume the loans.\n\n`
+    : '';
+  const feeLines = [];
+  if (assignPct > 0) feeLines.push(`Assignment fee: ${assignPct}%${pp > 0 ? ' (' + D(pp * assignPct / 100) + ')' : ''} of the purchase price${assignName ? ', payable to ' + esc(assignName) : ''}, as its own line inside the all-in purchase price, paid at closing through escrow.`);
+  if (acqPct > 0)    feeLines.push(`Acquisition fee: ${acqPct}%${pp > 0 ? ' (' + D(pp * acqPct / 100) + ')' : ''} of the purchase price, payable to ${esc(acName)}, as its own line inside the all-in purchase price, paid at closing through escrow.`);
+  const feeBlock = feeLines.length
+    ? `${H('FEES INSIDE THE ALL-IN PRICE:')}\nThe purchase price above is the all-in total. These fees are paid at closing through escrow out of that total and are not added to it:\n${feeLines.map(l => '• ' + l).join('\n')}\n\n`
+    : '';
+
+  // Appraisal contingency (the calculator's On / Off, with the appraisal floor when one is set)
+  const apprFloorSt = g('appraisal_floor');
+  const apprBlock = appraisalContingency === 'on'
+    ? `${H('APPRAISAL CONTINGENCY:')}\nThis offer is contingent on a satisfactory third-party appraisal of the property at or above ${D(apprFloorSt > 0 ? apprFloorSt : pp)}. If the appraisal comes in lower, buyer may ask to re-price or may withdraw without liability.\n\n`
+    : '';
+
+  // Buyer personal guarantee and liability deferral (the loans stay in the seller's name and on the seller's credit)
+  const guaranteeBlock = (document.getElementById('sub_guarantee').value === 'on')
+    ? `${H('LIABILITY DEFERRAL — BUYER PERSONAL GUARANTEE:')}\nThe existing loans stay in seller's name and on seller's credit. To defer that liability to buyer:\n\n1. At closing, buyer's principal(s), to be named in the Purchase and Sale Agreement, will sign a personal guarantee and indemnity in favor of seller (and any guarantor of the existing loans) covering every payment due under the existing loan documents from closing until both loans are paid in full or seller is released: principal, interest, reserves, taxes, insurance, fees, and any default interest or lender charge.\n\n2. Buyer will indemnify and hold seller harmless from any loss, cost, claim, or recourse liability to the lender arising from buyer's ownership, operation, or payment performance on the property, including any lender claim based on this transfer.\n\n3. Buyer will pay any lender consent, transfer, servicing, or legal fee caused by this transaction, and will cooperate with seller in good faith to seek a release of seller's liability if the lender allows one, including on the sale or refinance that pays off the loans before the maturity date.\n\n4. The guarantee is in addition to, and not in place of, the servicer, memorandum, and equitable interest protections above.\n\n`
+    : '';
+
+  // Non-exclusive: seller keeps the right to find a cash buyer before closing, and the LOI has no time limit
+  const nonExclCash = document.getElementById('sub_nonexcl').value === 'cash_until_closing';
+  const nonExclText = `${H('Non-Exclusive Nature:')}\nThis letter is non-exclusive and has no expiration date. Seller remains free to market the property and to accept an all-cash offer from any other buyer at any time before closing. If seller accepts a cash offer, seller will tell buyer in writing and this letter ends with no liability to either party, unless a signed Purchase and Sale Agreement says otherwise.`;
+
   const subtoBottomBlock = hasBuyer
-    ? `Seller Signature
+    ? `${nonExclCash ? nonExclText + '\n\n\n' : ''}Seller Signature
 
 ________________________________________
 Seller Name (Print)
@@ -4493,8 +4546,8 @@ Circumvention is defined as Seller closing on the subject property listed in thi
 
 The Acquisition Correspondent's fee is currently payable by the buyer. If the Acquisition Correspondent is unable to secure payment from the buyer, Seller agrees to coordinate a mutually agreed-upon payment with the Acquisition Correspondent prior to closing. If it becomes apparent that the Acquisition Correspondent is not on track to be paid before closing, it is the Acquisition Correspondent's duty to disclose this to Seller, and Seller's duty to respond to such communication in a timely manner.
 
-${H('Non-Exclusive Nature:')}
-Seller may entertain other offers until final purchase and sales agreement is in place with end buyer. At point of signing purchase and sales agreement, seller may not entertain other offers and honor the closing timeline set in purchase and sales agreement.
+${nonExclCash ? nonExclText : `${H('Non-Exclusive Nature:')}
+Seller may entertain other offers until final purchase and sales agreement is in place with end buyer. At point of signing purchase and sales agreement, seller may not entertain other offers and honor the closing timeline set in purchase and sales agreement.`}
 
 
 Seller Signature
@@ -4536,7 +4589,7 @@ Buyer proposes to acquire the above-referenced property by taking title SUBJECT 
 
 Buyer will coordinate with an established, licensed third-party loan servicing company to act as an independent mediator and payment facilitator between buyer and seller. The loan servicer will collect payments from buyer and disburse them directly to the existing lender ahead of the monthly due date each month, providing seller with confirmation of each payment.
 
-${H('EXISTING MORTGAGE DETAILS:')}
+${maturityBlock}${feeBlock}${apprBlock}${H('EXISTING MORTGAGE DETAILS:')}
 Outstanding Balance at Closing: ${mortgageBal}
 Interest Rate: ${mortgageRate}
 Current Monthly Payment (P&I): ${mortgagePmt}
@@ -4564,7 +4617,7 @@ Seller's mortgage obligation and credit are protected through the following mech
 • All property taxes and insurance will be maintained current by buyer. Evidence of insurance naming seller as additional insured will be provided at closing and renewed annually.
 • Seller may request servicer payment statements at any time.
 
-${H('DUE DILIGENCE & CLOSING:')}
+${guaranteeBlock}${H('DUE DILIGENCE & CLOSING:')}
 Closing: Within 30 days of signed Purchase and Sale Agreement.
 Due diligence period: Buyer requests a reasonable inspection and review period.
 Buyer contingency: Subject to final verification of existing loan terms, payoff statement, and title review.
@@ -7436,7 +7489,7 @@ const FIELDS = [
   'bridge_refi_ltv','bridge_refi_rate','bridge_refi_amort','bridge_refi_dscr','bridge_refi_costs','sc_refi_paydown',
   'exit_type','exit_sale_costs','exit_refi_ltv','exit_refi_rate','exit_dscr_req','exit_amort','exit_refi_costs','exit_refi_fees','exit_reserve_mo',
   'ac_name','ac_phone','ac_email1','ac_email2','buyer_company','offer_expiry',
-  'sub_mortgage_balance','sub_mortgage_rate','sub_mortgage_pmt','sub_servicer','sub_cash_to_seller',
+  'sub_mortgage_balance','sub_mortgage_rate','sub_mortgage_pmt','sub_servicer','sub_cash_to_seller','sub_maturity','sub_fee_assign_pct','sub_fee_assign_name','sub_guarantee','sub_nonexcl',
   'loi_agent_fee','loi_agent_fee_type',
   'closing_cost_party','appraisal_contingency','acq_fee_basis','seller_security_type','hm_int_mode','loi_style','loi_variant','show_max_ltv','max_ltv_shown','appraisal_floor',
   // Residential fields
@@ -7518,12 +7571,13 @@ function loiActiveOutputId() {
   return '';
 }
 window.loiOutput = function () { const id = loiActiveOutputId(); return { id: id, text: id ? document.getElementById(id).innerText : '' }; };
-// ?autogen=1 builds the LOI that matches the other settings (dual offer, or all-cash when seller carry is off); autogen=dual | cash | loi picks one explicitly.
+// ?autogen=1 builds the LOI that matches the other settings (dual offer, or all-cash when seller carry is off); autogen=dual | cash | loi | subto picks one explicitly.
 (function autoGenerateLoi() {
   const want = new URLSearchParams(location.search).get('autogen');
   if (!want) return;
   try {
     if (want === 'dual' || (want === '1' && dualOfferActive)) generateDualOfferLOI();
+    else if (want === 'subto') generateSubjectToLOI();
     else if (want === 'cash' || (want === '1' && noSellerCarry)) generateCashLOI();
     else generateLOI();
   } catch (e) { document.documentElement.dataset.loiError = String(e && e.message || e); }
