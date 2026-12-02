@@ -1045,6 +1045,10 @@ input:focus, select:focus { border-color: #111; background: #fff; }
         <input type="text" id="sub_maturity" placeholder="e.g. October 1, 2029">
       </div>
       <div class="field loi">
+        <label><span class="loi-dot"></span> Other Acquisition Correspondents <span class="loi-tag">→ LOI</span></label>
+        <input type="text" id="sub_ac_partners" placeholder="names separated by ; (listed with Suede Buffalo under the same title)">
+      </div>
+      <div class="field loi">
         <label><span class="loi-dot"></span> Buyer Personal Guarantee &amp; Liability Deferral <span class="loi-tag">→ LOI</span></label>
         <select id="sub_guarantee"><option value="">Off</option><option value="on">On: buyer personally guarantees the existing debt</option></select>
       </div>
@@ -4492,6 +4496,12 @@ function generateSubjectToLOI() {
   const maturityBlock = maturity
     ? `${H('EXIT BEFORE THE LOANS MATURE:')}\nThe existing loans mature on ${esc(maturity)}. Buyer will sell or refinance the property and pay off both existing loans in full before that date. Buyer does not need to assume the loans.\n\n`
     : '';
+  const acPartners = s('sub_ac_partners').split(/;|\n/).map(x => x.trim()).filter(Boolean);
+  const acTitle = acPartners.length ? 'Acquisition Correspondents:' : 'Acquisition Correspondent:';
+  const acNames = [esc(acName)].concat(acPartners.map(esc)).join('\n');
+  const roleBlock = acPartners.length
+    ? `${H('ROLE OF THE ACQUISITION CORRESPONDENTS:')}\n${esc(acName)} and ${acPartners.map(esc).join(' and ')} act together, under the same title, as Acquisition Correspondents on this transaction. Their job is to source an end buyer for the property on the terms in this letter and to bring that buyer to closing. They do not guarantee a sale, and nothing here obligates anyone to close until a Purchase and Sale Agreement is signed.\n\n`
+    : '';
   const feeLines = [];
   if (assignPct > 0) feeLines.push(`Assignment fee: ${assignPct}%${pp > 0 ? ' (' + D(pp * assignPct / 100) + ')' : ''} of the purchase price${assignName ? ', payable to ' + esc(assignName) : ''}, as its own line inside the all-in purchase price, paid at closing through escrow.`);
   if (acqPct > 0)    feeLines.push(`Acquisition fee: ${acqPct}%${pp > 0 ? ' (' + D(pp * acqPct / 100) + ')' : ''} of the purchase price, payable to ${esc(acName)}, as its own line inside the all-in purchase price, paid at closing through escrow.`);
@@ -4526,8 +4536,8 @@ Date
 ________________________________________
 
 
-${H('Acquisition Correspondent:')}
-${esc(acName)}
+${H(acTitle)}
+${acNames}
 Contact:
         Email:
             ${esc(acEmail1)}
@@ -4540,11 +4550,13 @@ ${esc(buyerCo)}`
     : `
 ${H('Non-Circumvent')}
 
-The Acquisition Correspondent will bring the buyer to closing on the property. Upon signing, Seller agrees not to circumvent the Acquisition Correspondent. In the event of circumvention, Seller shall pay the Acquisition Correspondent a penalty equal to 3% of the total purchase price.
+${acPartners.length ? `The Acquisition Correspondents will bring the buyer to closing on the property. Upon signing, Seller agrees not to circumvent the Acquisition Correspondents. In the event of circumvention, Seller shall pay the Acquisition Correspondents a penalty equal to 3% of the total purchase price.
 
-Circumvention is defined as Seller closing on the subject property listed in this LOI with a buyer introduced by the Acquisition Correspondent, without ensuring that the Acquisition Correspondent is compensated by either party.
+Circumvention is defined as Seller closing on the subject property listed in this LOI with a buyer introduced by the Acquisition Correspondents, without ensuring that the Acquisition Correspondents are compensated by either party.` : `The Acquisition Correspondent will bring the buyer to closing on the property. Upon signing, Seller agrees not to circumvent the Acquisition Correspondent. In the event of circumvention, Seller shall pay the Acquisition Correspondent a penalty equal to 3% of the total purchase price.
 
-The Acquisition Correspondent's fee is currently payable by the buyer. If the Acquisition Correspondent is unable to secure payment from the buyer, Seller agrees to coordinate a mutually agreed-upon payment with the Acquisition Correspondent prior to closing. If it becomes apparent that the Acquisition Correspondent is not on track to be paid before closing, it is the Acquisition Correspondent's duty to disclose this to Seller, and Seller's duty to respond to such communication in a timely manner.
+Circumvention is defined as Seller closing on the subject property listed in this LOI with a buyer introduced by the Acquisition Correspondent, without ensuring that the Acquisition Correspondent is compensated by either party.`}
+
+${feeLines.length ? "The Acquisition Correspondents' fees are the lines stated above inside the all-in purchase price, paid at closing through escrow. No other fee is owed by seller." : `The Acquisition Correspondent's fee is currently payable by the buyer. If the Acquisition Correspondent is unable to secure payment from the buyer, Seller agrees to coordinate a mutually agreed-upon payment with the Acquisition Correspondent prior to closing. If it becomes apparent that the Acquisition Correspondent is not on track to be paid before closing, it is the Acquisition Correspondent's duty to disclose this to Seller, and Seller's duty to respond to such communication in a timely manner.`}
 
 ${nonExclCash ? nonExclText : `${H('Non-Exclusive Nature:')}
 Seller may entertain other offers until final purchase and sales agreement is in place with end buyer. At point of signing purchase and sales agreement, seller may not entertain other offers and honor the closing timeline set in purchase and sales agreement.`}
@@ -4561,8 +4573,8 @@ Date
 ________________________________________
 
 
-${H('Acquisition Correspondent:')}
-${esc(acName)}
+${H(acTitle)}
+${acNames}
 Contact:
         Email:
             ${esc(acEmail1)}
@@ -4617,7 +4629,7 @@ Seller's mortgage obligation and credit are protected through the following mech
 • All property taxes and insurance will be maintained current by buyer. Evidence of insurance naming seller as additional insured will be provided at closing and renewed annually.
 • Seller may request servicer payment statements at any time.
 
-${guaranteeBlock}${H('DUE DILIGENCE & CLOSING:')}
+${roleBlock}${guaranteeBlock}${H('DUE DILIGENCE & CLOSING:')}
 Closing: Within 30 days of signed Purchase and Sale Agreement.
 Due diligence period: Buyer requests a reasonable inspection and review period.
 Buyer contingency: Subject to final verification of existing loan terms, payoff statement, and title review.
@@ -7489,7 +7501,7 @@ const FIELDS = [
   'bridge_refi_ltv','bridge_refi_rate','bridge_refi_amort','bridge_refi_dscr','bridge_refi_costs','sc_refi_paydown',
   'exit_type','exit_sale_costs','exit_refi_ltv','exit_refi_rate','exit_dscr_req','exit_amort','exit_refi_costs','exit_refi_fees','exit_reserve_mo',
   'ac_name','ac_phone','ac_email1','ac_email2','buyer_company','offer_expiry',
-  'sub_mortgage_balance','sub_mortgage_rate','sub_mortgage_pmt','sub_servicer','sub_cash_to_seller','sub_maturity','sub_fee_assign_pct','sub_fee_assign_name','sub_guarantee','sub_nonexcl',
+  'sub_mortgage_balance','sub_mortgage_rate','sub_mortgage_pmt','sub_servicer','sub_cash_to_seller','sub_maturity','sub_ac_partners','sub_fee_assign_pct','sub_fee_assign_name','sub_guarantee','sub_nonexcl',
   'loi_agent_fee','loi_agent_fee_type',
   'closing_cost_party','appraisal_contingency','acq_fee_basis','seller_security_type','hm_int_mode','loi_style','loi_variant','show_max_ltv','max_ltv_shown','appraisal_floor',
   // Residential fields
