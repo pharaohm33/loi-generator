@@ -4505,6 +4505,12 @@ function generateSubjectToLOI() {
   const feeLines = [];
   if (assignPct > 0) feeLines.push(`Assignment fee: ${assignPct}%${pp > 0 ? ' (' + D(pp * assignPct / 100) + ')' : ''} of the purchase price${assignName ? ', payable to ' + esc(assignName) : ''}, as its own line inside the all-in purchase price, paid at closing through escrow.`);
   if (acqPct > 0)    feeLines.push(`Acquisition fee: ${acqPct}%${pp > 0 ? ' (' + D(pp * acqPct / 100) + ')' : ''} of the purchase price, payable to ${esc(acName)}, as its own line inside the all-in purchase price, paid at closing through escrow.`);
+  // Whatever of the seller's equity is not paid in cash at closing is a 0% seller equity note, paid out of the sale (price - existing loans - the fee lines - cash to seller)
+  const feeDollars = pp * ((assignPct > 0 ? assignPct : 0) + (acqPct > 0 ? acqPct : 0)) / 100;
+  const noteAmt = (pp > 0 && rawBal > 0) ? Math.round(pp - rawBal - feeDollars - subCac) : 0;
+  const noteLine = noteAmt > 1000
+    ? `Seller Equity Note (balance of seller's equity, no interest): ${D(noteAmt)}, due at the sale or refinance of the property and no later than ${maturity ? esc(maturity) : 'the loan maturity date'}. It is paid out of the sale proceeds after the existing loans and closing costs and before any profit to buyer. No other payment is due on it before then.\n`
+    : '';
   const feeBlock = feeLines.length
     ? `${H('FEES INSIDE THE ALL-IN PRICE:')}\nThe purchase price above is the all-in total. These fees are paid at closing through escrow out of that total and are not added to it:\n${feeLines.map(l => '• ' + l).join('\n')}\n\n`
     : '';
@@ -4591,7 +4597,7 @@ BUYER: ${buyerCo ? esc(buyerCo) : esc(acName)} and/or assigns
 
 ${H('SUBJECT TO PURCHASE — SUMMARY OF TERMS')}
 
-${ppLine}${cacLine}${agentLine}EXISTING MORTGAGE BALANCE (at closing): ${mortgageBal}
+${ppLine}${cacLine}${noteLine}${agentLine}EXISTING MORTGAGE BALANCE (at closing): ${mortgageBal}
 EXISTING INTEREST RATE: ${mortgageRate}
 EXISTING MONTHLY PAYMENT (P&I): ${mortgagePmt}
 EXISTING LOAN SERVICER: ${servicer}
