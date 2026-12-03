@@ -1133,6 +1133,10 @@ input:focus, select:focus { border-color: #111; background: #fff; }
           <label>Buyer Cash Contribution</label>
           <div class="prefix-wrap"><span>$</span><input type="number" id="buyer_cash" placeholder="0"></div>
         </div>
+        <div class="field">
+          <label>Reserve Months <span style="font-weight:400;color:#888">(cash back should cover)</span></label>
+          <div class="suffix-wrap"><input type="number" id="res_mo" placeholder="6" step="1"><span>mo</span></div>
+        </div>
       </div>
       <div class="row cols-2">
         <div class="field">
@@ -1442,6 +1446,7 @@ input:focus, select:focus { border-color: #111; background: #fff; }
       <span id="s-cashback">—</span>
     </div>
     <div style="padding:8px 16px 4px; font-size:11px; color:#888; border-top:1px solid #f0f0ee;" id="cashback-note">—</div>
+    <div style="padding:2px 16px 8px; font-size:12px; font-weight:600; display:none;" id="reserve-note"></div>
     <div style="padding:0 16px 4px; font-size:11px; color:#555;" id="max-cac-note"></div>
     <div style="padding:0 16px 12px; font-size:11px; color:#555;" id="draw-liq-note"></div>
   </div>
@@ -2249,6 +2254,7 @@ function adminTemplate() {
     exit_refi_costs:  2.5,
     exit_refi_fees:   15000,
     exit_reserve_mo:  6,
+    res_mo:           6,
   };
   Object.entries(vals).forEach(([id, val]) => {
     const el = document.getElementById(id);
@@ -2838,6 +2844,17 @@ function recalc() {
     cbNote.textContent  = `Buyer must bring ${fm(cashNeeded)} to close`;
     cbNote.style.color  = '#9f1239';
   }
+
+  // Reserves check: reserve months x monthly debt service (1st loan + seller payment, period 1) vs the cash back at close
+  (function(){
+    const rn = document.getElementById('reserve-note'); if (!rn) return;
+    const rm = g('res_mo') || 0;
+    if (rm <= 0) { rn.style.display = 'none'; return; }
+    const need = rm * totalDebtMo, left = buyerNet - need;
+    rn.style.display = '';
+    rn.style.color = left >= 0 ? '#166534' : '#b91c1c';
+    rn.textContent = `Reserves: ${rm} mo × ${fm(totalDebtMo)}/mo debt service = ${fm(need)} · ` + (left >= 0 ? `cash back covers it ✓ (${fm(left)} to spare)` : `SHORT by ${fm(-left)}: raise the 1st loan LTV or lower cash to seller`);
+  })();
 
   // Max cash to seller at closing (cash back = $0) and the cash the buyer must show the hard money lender
   const maxCacEl = document.getElementById('max-cac-note');
@@ -6823,8 +6840,8 @@ function bdApplyToCalculator(d,u){
   setMode(d.mode==='io'?'interest_only':'principal_only'); bdSetField('sc_rate',d.rate||0); bdSetField('sc_term',d.term); bdSetField('monthly_principal',d.mode==='io'?0:d.pmt);
   setLoanType('dscr'); bdSetField('sr_rate',BB_A.rate); bdSetField('sr_amort',BB_A.amort); bdSetField('sr_term',BB_A.amort*12);
   bdSetField('sr_ltv',u.ltv); bdSetField('sr_dscr',BB_A.dscr);
-  // Fees: James's 3% is INSIDE the total down (cash_at_closing); the acquisition fee here is only your own 3%, on top. Escrow, TF and points as in the admin template.
-  setAcqFeeBasis('purchase_price'); bdSetField('acq_pct',BB_A.myFee); bdSetField('broker_pct',0); bdSetField('taf_pct',BB_A.tf); bdSetField('esc1_pct',BB_A.esc1); bdSetField('esc2_pct',BB_A.esc2); bdSetField('sr_points',BB_A.points);
+  // Fees: the wholesaler's 3% is INSIDE the total down (cash_at_closing); the acquisition fee here is only your own 3%, on top. Escrow, TF and points as in the admin template.
+  setAcqFeeBasis('purchase_price'); bdSetField('acq_pct',BB_A.myFee); bdSetField('broker_pct',0); bdSetField('taf_pct',BB_A.tf); bdSetField('esc1_pct',BB_A.esc1); bdSetField('esc2_pct',BB_A.esc2); bdSetField('sr_points',BB_A.points); bdSetField('res_mo',BB_A.reserveMonths);
   bdSetField('appreciation',BB_A.appr); bdSetField('exit_sale_costs',BB_A.saleCost); bdSetField('exit_type','sale'); onExitTypeChange();
   recalc();
 }
@@ -6887,7 +6904,7 @@ function bdRender(){
     var u=bbUnderwrite(d,d.term); if(d.mode==='io'&&(d.rate<=0||d.rate>4)){ u.pass=false; u.notes.push('Interest-only needs a rate above 0% and up to 4%.'); } bdLast={d:d,u:u};
     var rowsU=u.exits.map(function(x){return '<div class="bdrow bd'+(x.ok?'ok':'bad')+'"><div class="bdic">'+(x.ok?'✓':'✗')+'</div><div>Sale at balloon (year '+x.yr+'): buyer profit '+bdMoney(x.profit)+' ('+x.pct.toFixed(1)+'% of price, needs '+BB_A.minProfit+'%+)</div></div>';}).join('');
     uw.innerHTML='<div style="border-radius:10px;padding:10px 14px;margin:10px 0;font-weight:700;'+(u.pass?'background:#e8f6ef;border:1px solid #12805c;color:#0d5c42':'background:#fdf2f2;border:1px solid #b42318;color:#8a1b12')+'">Initial underwrite: '+(u.pass?'RUNS':'DOES NOT RUN')+'</div>'+
-      '<div style="font-size:12px;color:#444;margin-bottom:6px;">Internal only. Balloon term '+d.term+' yrs; shortest that works: <b>'+(u.minYears===null?'none':u.minYears+' yrs')+'</b>. Highest '+(d.mode==='io'?'interest-only':'deferred')+' rate that works: <b>'+(function(){ var m=bbMaxRate(Object.assign({},d,{rate:0,pmt:d.mode==='io'?0:d.pmt}),d.term); return m===null?'none':m+'%'; })()+'</b>. Auto first loan: <b>'+(u.ltv===null?'none':u.ltv+'% LTV')+'</b> ('+bdMoney(u.loan||0)+') at '+BB_A.rate+'% / '+BB_A.amort+' yr, '+(d.mode==='io'?'leverage reduced to the highest LTV where debt coverage, day-1 cash flow and the sale exit work (most cash left in the deal). ':'the lowest LTV that covers day-1 cash plus reserves (a starting point, adjust it in the calculator as needed). '+(u.maxLtv!==undefined?'Highest LTV that still passes at this balloon: <b>'+u.maxLtv+'%</b>. ':''))+(u.cashAvail!==undefined?'Loan cash '+bdMoney(u.cashAvail)+' vs needs '+bdMoney(u.cashNeed)+' (seller cash, James fee, your '+BB_A.myFee+'%, TF '+BB_A.tf+'%, double escrow '+(BB_A.esc1+BB_A.esc2*(1-d.down/100)).toFixed(2)+'%, '+BB_A.reserveMonths+' months reserves '+bdMoney(u.reserves)+'): <b>'+(u.surplus>=0?bdMoney(u.surplus)+' left':bdMoney(-u.surplus)+' short')+'</b>. ':'')+(u.dscr?'Debt coverage '+u.dscr.toFixed(2)+'x. Day-1 cash flow '+bdMoney(u.cf)+'/mo (min '+bdMoney(u.cfMin)+').':'')+'</div>'+rowsU+
+      '<div style="font-size:12px;color:#444;margin-bottom:6px;">Internal only. Balloon term '+d.term+' yrs; shortest that works: <b>'+(u.minYears===null?'none':u.minYears+' yrs')+'</b>. Highest '+(d.mode==='io'?'interest-only':'deferred')+' rate that works: <b>'+(function(){ var m=bbMaxRate(Object.assign({},d,{rate:0,pmt:d.mode==='io'?0:d.pmt}),d.term); return m===null?'none':m+'%'; })()+'</b>. Auto first loan: <b>'+(u.ltv===null?'none':u.ltv+'% LTV')+'</b> ('+bdMoney(u.loan||0)+') at '+BB_A.rate+'% / '+BB_A.amort+' yr, '+(d.mode==='io'?'leverage reduced to the highest LTV where debt coverage, day-1 cash flow and the sale exit work (most cash left in the deal). ':'the lowest LTV that covers day-1 cash plus reserves (a starting point, adjust it in the calculator as needed). '+(u.maxLtv!==undefined?'Highest LTV that still passes at this balloon: <b>'+u.maxLtv+'%</b>. ':''))+(u.cashAvail!==undefined?'Loan cash '+bdMoney(u.cashAvail)+' vs needs '+bdMoney(u.cashNeed)+' (seller cash, wholesaler fee, your '+BB_A.myFee+'%, TF '+BB_A.tf+'%, double escrow '+(BB_A.esc1+BB_A.esc2*(1-d.down/100)).toFixed(2)+'%, '+BB_A.reserveMonths+' months reserves '+bdMoney(u.reserves)+'): <b>'+(u.surplus>=0?bdMoney(u.surplus)+' left':bdMoney(-u.surplus)+' short')+'</b>. ':'')+(u.dscr?'Debt coverage '+u.dscr.toFixed(2)+'x. Day-1 cash flow '+bdMoney(u.cf)+'/mo (min '+bdMoney(u.cfMin)+').':'')+'</div>'+rowsU+
       (u.notes.length?'<div style="font-size:12px;color:#8a1b12;margin-top:6px;">'+u.notes.join('<br>')+'</div>':'')+contact+
       '<div style="margin-top:8px;"><button onclick="bdLoadIntoCalc()" style="background:#0b4f6c;color:#fff;border:0;border-radius:7px;padding:8px 14px;font-weight:600;cursor:pointer;">Load into calculator</button></div>';
   } else {
