@@ -6842,7 +6842,7 @@ function bdRender(){
   add(units>=10?'ok':'bad', units>=10? units+' units (10+ required)' : units+' units: needs 10+');
   add(price<=20000000?'ok':'bad', price<=20000000? 'Price '+bdMoney(price)+' is $20M or less' : 'Price '+bdMoney(price)+' is over $20M');
   add(occ>=80?'ok':'bad', occ>=80? 'Occupancy '+occ+'% (80%+ required)' : 'Occupancy '+occ+'% is under 80%');
-  var cap=noi/price*100; add(cap>=5?'ok':'bad', cap>=5? 'Cap rate '+cap.toFixed(2)+'% (5%+ required)' : 'Cap rate '+cap.toFixed(2)+'% is under 5%');
+  var cap=noi/price*100; if(cap>9) add('warn','Cap rate '+cap.toFixed(2)+'% is unusually high. Check the NOI against the OM and financials, and the price.'); add(cap>=5?'ok':'bad', cap>=5? 'Cap rate '+cap.toFixed(2)+'% on the in-place NOI (5%+ required)' : 'Cap rate '+cap.toFixed(2)+'% is under 5%');
   var dp=debt/price*100; add(dp<20?'ok':'bad', dp<20? 'Existing debt '+dp.toFixed(1)+'% of price (under 20% required)' : 'Existing debt '+dp.toFixed(1)+'% of price: must be under 20%');
   var feeOk=fee>=0&&fee<=3;
   add(feeOk?'ok':'bad', feeOk? 'Fee '+fee+'% of price = '+bdMoney(price*fee/100)+' (3% max = '+bdMoney(price*0.03)+')' : 'Fee '+fee+'% is over the 3% max ('+bdMoney(price*0.03)+')');
