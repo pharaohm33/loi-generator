@@ -6758,26 +6758,86 @@ function copyLOI() {
 }
 
 
-// ── BIRD DOG DEAL CHECKER ──
+// ── BIRD DOG DEAL CHECKER + INITIAL UNDERWRITE ──
+// Internal assumptions (not shown to wholesalers). Edit here if the end buyer's numbers change.
+var BD_A = { rate:8, amort:30, dscr:1.25, appr:3, saleCost:6, minProfit:5, points:2, tf:2.5, other:3, myFee:3, maxLtv:45, exitYears:[7,15] };
+var bdContact = null;
 function bdNum(v){ var t=String(v==null?'':v).replace(/[$,%\s]/g,''); return t===''?NaN:Number(t); }
-function bdMoney(n){ return '$'+Math.floor(n).toLocaleString('en-US'); }
+function bdMoney(n){ return (n<0?'-$':'$')+Math.floor(Math.abs(n)).toLocaleString('en-US'); }
 function bdBand(d){ if(d>=10&&d<18) return 19; if(d>=18&&d<23) return 14; if(d>=23&&d<=30) return 8; return null; }
-function openBdModal() {
+function bdPmtPI(L,rate,yrs){ var r=rate/1200,n=yrs*12; return r===0?L/n:L*r/(1-Math.pow(1+r,-n)); }
+function bdBalPI(L,rate,yrs,mo){ var r=rate/1200,n=yrs*12; return r===0?Math.max(0,L-L/n*mo):L*(Math.pow(1+r,n)-Math.pow(1+r,mo))/(Math.pow(1+r,n)-1); }
+// End buyer day-1 cash flow minimums, linear between the listed prices ($1M case by case)
+function bdMinCF(P){ var pts=[[1e6,0],[5e6,2000],[10e6,5000],[15e6,5000],[30e6,10000],[60e6,20000],[90e6,30000]]; if(P<=pts[0][0]) return 0; for(var k=1;k<pts.length;k++){ if(P<=pts[k][0]){ var a=pts[k-1],b=pts[k]; return a[1]+(b[1]-a[1])*(P-a[0])/(b[0]-a[0]); } } return pts[pts.length-1][1]*P/pts[pts.length-1][0]; }
+// Picks the lowest first loan LTV that still covers day-1 cash needs (reserves >= 0), then runs the day-1 and balloon sale-exit checks.
+function bdUnderwrite(d,A){
+  A=A||BD_A; var P=d.price, s=d.down-d.fee;
+  var out={pass:false,notes:[],exits:[]};
+  var need=s+d.fee+A.myFee+A.tf+A.other;
+  var ltv=Math.ceil(need/(1-A.points/100)*2)/2;
+  out.ltv=ltv;
+  if(ltv>A.maxLtv){ out.notes.push('The first loan would need '+ltv+'% LTV to cover day-1 cash, over the '+A.maxLtv+'% max.'); return out; }
+  var L=P*ltv/100, pmt1=bdPmtPI(L,A.rate,A.amort);
+  out.loan=L; out.pmt1=pmt1;
+  out.dscr=(d.noi/12)/pmt1; out.dscrOk=out.dscr>=A.dscr;
+  if(!out.dscrOk) out.notes.push('First loan debt coverage '+out.dscr.toFixed(2)+'x is under '+A.dscr+'x.');
+  out.cf=d.noi/12-pmt1-d.pmt; out.cfMin=bdMinCF(P); out.cfOk=out.cf>=out.cfMin;
+  if(!out.cfOk) out.notes.push('Day-1 cash flow '+bdMoney(out.cf)+'/mo is under the end buyer minimum '+bdMoney(out.cfMin)+'/mo.');
+  var principal=P*(1-d.down/100); out.principal=principal;
+  var exitOk=true;
+  A.exitYears.forEach(function(T){
+    var V=P*Math.pow(1+A.appr/100,T), net=V*(1-A.saleCost/100), Lb=bdBalPI(L,A.rate,A.amort,T*12), sb=Math.max(0,principal-d.pmt*12*T);
+    var profit=net-Lb-sb, pct=profit/P*100, ok=pct>=A.minProfit; if(!ok) exitOk=false;
+    out.exits.push({yr:T,profit:profit,pct:pct,ok:ok,sellerBal:sb,loanBal:Lb,net:net});
+    if(!ok) out.notes.push('Sale at year '+T+' nets '+pct.toFixed(1)+'% of price (needs '+A.minProfit+'%+).');
+  });
+  out.exitOk=exitOk;
+  out.pass=out.dscrOk&&out.cfOk&&exitOk;
+  return out;
+}
+function bdSetField(id,val){ var el=document.getElementById(id); if(el){ el.value=val; } }
+function bdApplyToCalculator(d,u){
+  var P=d.price;
+  bdSetField('address',d.addr||''); bdSetField('units',d.units);
+  bdSetField('purchase_price',P); bdSetField('noi_direct',d.noi);
+  bdSetField('cash_at_closing',Math.round(P*d.down/100)); // total down incl. the 3% fee, so the seller note is price minus total down
+  setMode('principal_only'); bdSetField('sc_rate',0); bdSetField('sc_term',15); bdSetField('monthly_principal',d.pmt);
+  setLoanType('dscr'); bdSetField('sr_rate',BD_A.rate); bdSetField('sr_amort',BD_A.amort); bdSetField('sr_term',BD_A.amort*12);
+  bdSetField('sr_ltv',u.ltv); bdSetField('sr_dscr',BD_A.dscr);
+  bdSetField('appreciation',BD_A.appr); bdSetField('exit_sale_costs',BD_A.saleCost); bdSetField('exit_type','sale'); onExitTypeChange();
+  recalc();
+}
+function bdEncode(o){ return btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+function bdDecode(c){ c=String(c||'').trim().replace(/^DEAL-CODE:\s*/i,'').replace(/\s+/g,'').replace(/-/g,'+').replace(/_/g,'/'); while(c.length%4) c+='='; return JSON.parse(decodeURIComponent(escape(atob(c)))); }
+function bdImportCode(code){
+  var st=document.getElementById('bd-import-msg');
+  try{
+    var o=bdDecode(code); if(!o||o.v!==1) throw new Error('bad version');
+    var f=function(id,v){ document.getElementById(id).value=(v===undefined||v===null)?'':v; };
+    f('bd_addr',String(o.a||'').slice(0,200)); f('bd_price',o.p); f('bd_noi',o.n); f('bd_units',o.u); f('bd_occ',o.o); f('bd_debt',o.d); f('bd_down',o.dn); f('bd_fee',o.f); f('bd_pmt',o.m);
+    bdContact={ent:String(o.e||'').slice(0,120),nm:String(o.nm||'').slice(0,120),ph:String(o.ph||'').slice(0,60),em:String(o.em||'').slice(0,120)};
+    st.textContent='Imported.'; st.style.color='#12805c'; bdRender();
+  }catch(e){ st.textContent='Could not read that deal code. Copy the whole code from the email.'; st.style.color='#b42318'; }
+}
+function openBdModal(code) {
   var map={bd_price:'purchase_price',bd_noi:'noi_direct',bd_units:'units',bd_debt:'sub_mortgage_balance'};
   Object.keys(map).forEach(function(id){
     var src=document.getElementById(map[id]), el=document.getElementById(id);
     if(src && el && !el.value && src.value){ el.value=Number(src.value).toLocaleString('en-US'); }
   });
   document.getElementById('bd-modal-overlay').style.display='flex';
+  if(code) bdImportCode(code);
   bdRender();
 }
 function closeBdModal(){ document.getElementById('bd-modal-overlay').style.display='none'; }
 document.addEventListener('click', function(e){ if(e.target===document.getElementById('bd-modal-overlay')) closeBdModal(); });
+var bdLast=null;
 function bdRender(){
-  ['bd_price','bd_noi','bd_units','bd_debt'].forEach(function(id){ var el=document.getElementById(id); var d=el.value.replace(/[^\d]/g,''); if(el.value!==(d?Number(d).toLocaleString('en-US'):'')) el.value=d?Number(d).toLocaleString('en-US'):''; });
+  ['bd_price','bd_noi','bd_units','bd_debt','bd_pmt'].forEach(function(id){ var el=document.getElementById(id); var d=el.value.replace(/[^\d]/g,''); var t=d?Number(d).toLocaleString('en-US'):''; if(el.value!==t) el.value=t; });
   var g=function(id){return bdNum(document.getElementById(id).value);};
-  var price=g('bd_price'),noi=g('bd_noi'),units=g('bd_units'),occ=g('bd_occ'),debt=g('bd_debt'),down=g('bd_down'),fee=g('bd_fee');
-  var v=document.getElementById('bd-verdict'), box=document.getElementById('bd-checks');
+  var price=g('bd_price'),noi=g('bd_noi'),units=g('bd_units'),occ=g('bd_occ'),debt=g('bd_debt'),down=g('bd_down'),fee=g('bd_fee'),pmtIn=g('bd_pmt');
+  var v=document.getElementById('bd-verdict'), box=document.getElementById('bd-checks'), uw=document.getElementById('bd-uw');
+  bdLast=null; uw.innerHTML='';
   if([price,noi,units,occ,debt,down,fee].some(isNaN)||price<=0){
     v.style.cssText+=';background:#fff;border:1px dashed #c8d1d9;color:#5a6675;font-weight:500';
     v.innerHTML='Fill in the numbers above (enter 0 for no existing debt).'; box.innerHTML=''; return;
@@ -6794,17 +6854,28 @@ function bdRender(){
   if(down===30) add('warn','30% is the last resort. Do not start there.');
   var sc=price*(down-fee)/100;
   if(downOk&&feeOk) add(sc>=debt?'ok':'bad', sc>=debt? 'Seller cash '+bdMoney(sc)+' (without fee) covers existing debt '+bdMoney(debt) : 'Seller cash '+bdMoney(sc)+' (without fee) does NOT cover existing debt '+bdMoney(debt));
-  var pct=downOk?bdBand(down):null;
+  var pct=downOk?bdBand(down):null, maxPmt=pct===null?null:Math.floor(noi/12*pct/100), pmt=maxPmt;
+  if(maxPmt!==null){ if(!isNaN(pmtIn)&&pmtIn>0){ pmt=pmtIn; } var pok=pmt<=maxPmt; add(pok?'ok':'bad', pok? 'Monthly payment '+bdMoney(pmt)+' within max '+bdMoney(maxPmt)+' ('+pct+'% of monthly NOI)' : 'Monthly payment '+bdMoney(pmt)+' is over the max '+bdMoney(maxPmt)); }
   var fits=rows.every(function(r){return r.st!=='bad';})&&pct!==null;
   box.innerHTML=rows.map(function(r){var ic=r.st==='ok'?'✓':r.st==='bad'?'✗':'!';return '<div class="bdrow bd'+r.st+'"><div class="bdic">'+ic+'</div><div>'+r.t+'</div></div>';}).join('');
+  var contact=bdContact?'<div style="font-size:12px;color:#444;margin:6px 0;">From: '+[bdContact.ent,bdContact.nm,bdContact.ph,bdContact.em].filter(Boolean).map(function(x){return x.replace(/&/g,'&amp;').replace(/</g,'&lt;');}).join(' | ')+'</div>':'';
   if(fits){
     v.style.cssText+=';background:#e8f6ef;border:1px solid #12805c;color:#0d5c42;font-weight:700';
-    v.innerHTML='Fits. Max monthly payment to seller: <span style="font-size:22px">'+bdMoney(noi/12*pct/100)+'</span><div style="font-size:12px;font-weight:500;margin-top:4px;">'+pct+'% of monthly NOI. Unsure: '+bdMoney(noi/12*0.03)+' (3%). Wholesaler fee: '+bdMoney(price*fee/100)+' ('+fee+'% of price).</div>';
+    v.innerHTML='Fits the buy box. Max monthly payment to seller: <span style="font-size:20px">'+bdMoney(noi/12*pct/100)+'</span><div style="font-size:12px;font-weight:500;margin-top:4px;">'+pct+'% of monthly NOI. Unsure: '+bdMoney(noi/12*0.03)+' (3%). Wholesaler fee: '+bdMoney(price*fee/100)+' ('+fee+'% of price).</div>';
+    var d={addr:(document.getElementById('bd_addr').value||''),price:price,noi:noi,units:units,down:down,fee:fee,pmt:pmt};
+    var u=bdUnderwrite(d); bdLast={d:d,u:u};
+    var rowsU=u.exits.map(function(x){return '<div class="bdrow bd'+(x.ok?'ok':'bad')+'"><div class="bdic">'+(x.ok?'✓':'✗')+'</div><div>Sale at year '+x.yr+': buyer profit '+bdMoney(x.profit)+' ('+x.pct.toFixed(1)+'% of price, needs '+BD_A.minProfit+'%+)</div></div>';}).join('');
+    uw.innerHTML='<div style="border-radius:10px;padding:10px 14px;margin:10px 0;font-weight:700;'+(u.pass?'background:#e8f6ef;border:1px solid #12805c;color:#0d5c42':'background:#fdf2f2;border:1px solid #b42318;color:#8a1b12')+'">Initial underwrite: '+(u.pass?'RUNS':'DOES NOT RUN')+'</div>'+
+      '<div style="font-size:12px;color:#444;margin-bottom:6px;">Internal only. Auto first loan: <b>'+u.ltv+'% LTV</b> ('+bdMoney(u.loan||0)+') at '+BD_A.rate+'% / '+BD_A.amort+' yr, picked as the lowest LTV that covers day-1 cash. '+(u.dscr?'Debt coverage '+u.dscr.toFixed(2)+'x. Day-1 cash flow '+bdMoney(u.cf)+'/mo (min '+bdMoney(u.cfMin)+').':'')+'</div>'+rowsU+
+      (u.notes.length?'<div style="font-size:12px;color:#8a1b12;margin-top:6px;">'+u.notes.join('<br>')+'</div>':'')+contact+
+      '<div style="margin-top:8px;"><button onclick="bdLoadIntoCalc()" style="background:#0b4f6c;color:#fff;border:0;border-radius:7px;padding:8px 14px;font-weight:600;cursor:pointer;">Load into calculator</button></div>';
   } else {
     v.style.cssText+=';background:#fdf2f2;border:1px solid #b42318;color:#8a1b12;font-weight:700';
-    v.innerHTML='Does not fit yet. Fix the red lines or pass.';
+    v.innerHTML='Does not fit the buy box yet. Fix the red lines or pass.'; uw.innerHTML=contact;
   }
 }
+function bdLoadIntoCalc(){ if(!bdLast) return; bdApplyToCalculator(bdLast.d,bdLast.u); closeBdModal(); window.scrollTo({top:0,behavior:'smooth'}); }
+(function bdAutoOpen(){ try{ var c=new URLSearchParams(location.search).get('bd'); if(c) window.addEventListener('load',function(){ openBdModal(c); }); }catch(e){} })();
 
 // ── MAO CALCULATOR ──
 function openMaoModal() {
@@ -7721,7 +7792,13 @@ window.loiOutput = function () { const id = loiActiveOutputId(); return { id: id
       #bd-modal-overlay .bdic{flex:0 0 18px;font-weight:800}
       #bd-modal-overlay .bdok .bdic{color:#12805c}#bd-modal-overlay .bdbad .bdic{color:#b42318}#bd-modal-overlay .bdwarn .bdic{color:#b7791f}
     </style>
+    <div style="margin-bottom:12px;">
+      <label style="font-size:12px;font-weight:600;display:block;margin-bottom:3px;">Import a deal code (from the wholesaler's email)</label>
+      <div style="display:flex;gap:8px;"><input id="bd_code" placeholder="Paste DEAL-CODE here" style="flex:1;padding:8px 9px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;box-sizing:border-box"><button onclick="bdImportCode(document.getElementById('bd_code').value)" style="background:#0b4f6c;color:#fff;border:0;border-radius:7px;padding:8px 14px;font-weight:600;cursor:pointer;">Import</button></div>
+      <div id="bd-import-msg" style="font-size:12px;margin-top:3px;"></div>
+    </div>
     <div class="bdg">
+      <div style="grid-column:1/-1"><label>Property address</label><input id="bd_addr" oninput="bdRender()"></div>
       <div><label>Purchase price ($)</label><input id="bd_price" inputmode="numeric" oninput="bdRender()"></div>
       <div><label>Actual T-12 NOI ($/yr)</label><input id="bd_noi" inputmode="numeric" oninput="bdRender()"></div>
       <div><label>Units</label><input id="bd_units" inputmode="numeric" oninput="bdRender()"></div>
@@ -7729,8 +7806,10 @@ window.loiOutput = function () { const id = loiActiveOutputId(); return { id: id
       <div><label>Existing debt ($)</label><input id="bd_debt" inputmode="numeric" oninput="bdRender()"></div>
       <div><label>Total down to seller (%, fee included)</label><input id="bd_down" inputmode="decimal" placeholder="20" oninput="bdRender()"></div>
       <div><label>Wholesaler fee (% of price, 3% max)</label><input id="bd_fee" inputmode="decimal" value="3" oninput="bdRender()"></div>
+      <div><label>Seller monthly payment ($, blank = max)</label><input id="bd_pmt" inputmode="numeric" oninput="bdRender()"></div>
     </div>
     <div id="bd-verdict" style="border-radius:10px;padding:12px 14px;margin:10px 0;font-size:15px;font-weight:700;"></div>
+    <div id="bd-uw"></div>
     <div id="bd-checks"></div>
     <div style="font-size:12px;color:#666;margin-top:10px;">Sliding scale: total down 10-17% = up to 19% of monthly NOI; 18-22% = 14%; 23-30% = 8%; unsure = 3%. Monthly NOI = T-12 NOI / 12. Terms are subject to end buyer approval.</div>
   </div>
