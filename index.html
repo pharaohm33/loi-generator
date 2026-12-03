@@ -447,6 +447,7 @@ input:focus, select:focus { border-color: #111; background: #fff; }
   <button class="btn-admin" onclick="adminTemplate()">★ Admin Template</button>
   <button class="btn-admin" id="btn-cash-template" onclick="adminCashTemplate()" style="background:#d1fae5;color:#065f46;border-color:#a7f3d0;">★ Cash Template</button>
   <button class="btn-admin" onclick="openMaoModal()" style="background:#e0e7ff;color:#3730a3;border-color:#c7d2fe;">🧮 MAO Calc</button>
+  <button class="btn-admin" onclick="openBdModal()" style="background:#fef3c7;color:#92400e;border-color:#fde68a;">🐕 Bird Dog Checker</button>
   <button class="btn-admin" id="btn-static-cf" onclick="toggleStaticCF()" style="background:#e0e7ff;color:#3730a3;border-color:#c7d2fe;" title="When ON: CF projection uses Day-1 NOI held flat (no growth), but phase payments still apply on schedule. Shows the worst case if rents never grow.">📊 Static CF: OFF</button>
   <button class="btn-share" onclick="shareCalc()">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -6756,6 +6757,55 @@ function copyLOI() {
   });
 }
 
+
+// ── BIRD DOG DEAL CHECKER ──
+function bdNum(v){ var t=String(v==null?'':v).replace(/[$,%\s]/g,''); return t===''?NaN:Number(t); }
+function bdMoney(n){ return '$'+Math.floor(n).toLocaleString('en-US'); }
+function bdBand(d){ if(d>=10&&d<18) return 19; if(d>=18&&d<23) return 14; if(d>=23&&d<=30) return 8; return null; }
+function openBdModal() {
+  var map={bd_price:'purchase_price',bd_noi:'noi_direct',bd_units:'units',bd_debt:'sub_mortgage_balance'};
+  Object.keys(map).forEach(function(id){
+    var src=document.getElementById(map[id]), el=document.getElementById(id);
+    if(src && el && !el.value && src.value){ el.value=Number(src.value).toLocaleString('en-US'); }
+  });
+  document.getElementById('bd-modal-overlay').style.display='flex';
+  bdRender();
+}
+function closeBdModal(){ document.getElementById('bd-modal-overlay').style.display='none'; }
+document.addEventListener('click', function(e){ if(e.target===document.getElementById('bd-modal-overlay')) closeBdModal(); });
+function bdRender(){
+  ['bd_price','bd_noi','bd_units','bd_debt'].forEach(function(id){ var el=document.getElementById(id); var d=el.value.replace(/[^\d]/g,''); if(el.value!==(d?Number(d).toLocaleString('en-US'):'')) el.value=d?Number(d).toLocaleString('en-US'):''; });
+  var g=function(id){return bdNum(document.getElementById(id).value);};
+  var price=g('bd_price'),noi=g('bd_noi'),units=g('bd_units'),occ=g('bd_occ'),debt=g('bd_debt'),down=g('bd_down'),fee=g('bd_fee');
+  var v=document.getElementById('bd-verdict'), box=document.getElementById('bd-checks');
+  if([price,noi,units,occ,debt,down,fee].some(isNaN)||price<=0){
+    v.style.cssText+=';background:#fff;border:1px dashed #c8d1d9;color:#5a6675;font-weight:500';
+    v.innerHTML='Fill in the numbers above (enter 0 for no existing debt).'; box.innerHTML=''; return;
+  }
+  var rows=[]; function add(st,t){ rows.push({st:st,t:t}); }
+  add(units>=10?'ok':'bad', units>=10? units+' units (10+ required)' : units+' units: needs 10+');
+  add(price<=20000000?'ok':'bad', price<=20000000? 'Price '+bdMoney(price)+' is $20M or less' : 'Price '+bdMoney(price)+' is over $20M');
+  add(occ>=80?'ok':'bad', occ>=80? 'Occupancy '+occ+'% (80%+ required)' : 'Occupancy '+occ+'% is under 80%');
+  var cap=noi/price*100; add(cap>=5?'ok':'bad', cap>=5? 'Cap rate '+cap.toFixed(2)+'% (5%+ required)' : 'Cap rate '+cap.toFixed(2)+'% is under 5%');
+  var dp=debt/price*100; add(dp<20?'ok':'bad', dp<20? 'Existing debt '+dp.toFixed(1)+'% of price (under 20% required)' : 'Existing debt '+dp.toFixed(1)+'% of price: must be under 20%');
+  var feeOk=fee>=0&&fee<=3;
+  add(feeOk?'ok':'bad', feeOk? 'Fee '+fee+'% of price = '+bdMoney(price*fee/100)+' (3% max = '+bdMoney(price*0.03)+')' : 'Fee '+fee+'% is over the 3% max ('+bdMoney(price*0.03)+')');
+  var downOk=down>=10&&down<=30; add(downOk?'ok':'bad', downOk? 'Total down '+down+'% (10% to 30%)' : 'Total down '+down+'% is outside 10% to 30%');
+  if(down===30) add('warn','30% is the last resort. Do not start there.');
+  var sc=price*(down-fee)/100;
+  if(downOk&&feeOk) add(sc>=debt?'ok':'bad', sc>=debt? 'Seller cash '+bdMoney(sc)+' (without fee) covers existing debt '+bdMoney(debt) : 'Seller cash '+bdMoney(sc)+' (without fee) does NOT cover existing debt '+bdMoney(debt));
+  var pct=downOk?bdBand(down):null;
+  var fits=rows.every(function(r){return r.st!=='bad';})&&pct!==null;
+  box.innerHTML=rows.map(function(r){var ic=r.st==='ok'?'✓':r.st==='bad'?'✗':'!';return '<div class="bdrow bd'+r.st+'"><div class="bdic">'+ic+'</div><div>'+r.t+'</div></div>';}).join('');
+  if(fits){
+    v.style.cssText+=';background:#e8f6ef;border:1px solid #12805c;color:#0d5c42;font-weight:700';
+    v.innerHTML='Fits. Max monthly payment to seller: <span style="font-size:22px">'+bdMoney(noi/12*pct/100)+'</span><div style="font-size:12px;font-weight:500;margin-top:4px;">'+pct+'% of monthly NOI. Unsure: '+bdMoney(noi/12*0.03)+' (3%). Wholesaler fee: '+bdMoney(price*fee/100)+' ('+fee+'% of price).</div>';
+  } else {
+    v.style.cssText+=';background:#fdf2f2;border:1px solid #b42318;color:#8a1b12;font-weight:700';
+    v.innerHTML='Does not fit yet. Fix the red lines or pass.';
+  }
+}
+
 // ── MAO CALCULATOR ──
 function openMaoModal() {
   document.getElementById('mao-modal-overlay').style.display = 'flex';
@@ -7646,6 +7696,42 @@ window.loiOutput = function () { const id = loiActiveOutputId(); return { id: id
     </div>
 
     <div id="mao-results" style="display:none;background:#f9fafb;border-radius:8px;padding:16px;border:1px solid #e5e7eb;"></div>
+  </div>
+</div>
+
+<!-- BIRD DOG DEAL CHECKER MODAL -->
+<div id="bd-modal-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:9999;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:14px;padding:26px 26px;max-width:560px;width:92%;max-height:92vh;overflow:auto;box-shadow:0 8px 40px rgba(0,0,0,0.25);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+      <div style="font-size:18px;font-weight:700;">Bird Dog Deal Checker</div>
+      <button onclick="closeBdModal()" style="background:none;border:none;font-size:16px;cursor:pointer;color:#666;padding:4px 8px;">Close ×</button>
+    </div>
+    <div style="font-size:13px;color:#666;margin-bottom:12px;">Seller carryback check for wholesalers / bird dogs. Prefilled from the calculator when you open it. Uses the <b>actual T-12 NOI</b>, not pro forma.</div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+      <a href="https://pharaohm33.github.io/bird-dog-deal-checker/buy-box.html" target="_blank" rel="noopener" style="background:#0b4f6c;color:#fff;text-decoration:none;padding:7px 12px;border-radius:7px;font-size:13px;font-weight:600;">Buy Box</a>
+      <a href="https://pharaohm33.github.io/bird-dog-deal-checker/guide.html" target="_blank" rel="noopener" style="background:#fff;color:#0b4f6c;text-decoration:none;padding:7px 12px;border-radius:7px;font-size:13px;font-weight:600;border:1px solid #0b4f6c;">Step-by-Step Guide</a>
+      <a href="https://pharaohm33.github.io/bird-dog-deal-checker/" target="_blank" rel="noopener" style="background:#fff;color:#0b4f6c;text-decoration:none;padding:7px 12px;border-radius:7px;font-size:13px;font-weight:600;border:1px solid #0b4f6c;">Partner Deal Checker page</a>
+    </div>
+    <style>
+      #bd-modal-overlay .bdg{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;margin-bottom:10px}
+      #bd-modal-overlay label{display:block;font-size:12px;font-weight:600;margin-bottom:3px}
+      #bd-modal-overlay input{width:100%;padding:8px 9px;border:1px solid #d1d5db;border-radius:6px;font-size:14px;box-sizing:border-box}
+      #bd-modal-overlay .bdrow{display:flex;gap:8px;padding:5px 0;border-bottom:1px solid #eef1f4;font-size:13px}
+      #bd-modal-overlay .bdic{flex:0 0 18px;font-weight:800}
+      #bd-modal-overlay .bdok .bdic{color:#12805c}#bd-modal-overlay .bdbad .bdic{color:#b42318}#bd-modal-overlay .bdwarn .bdic{color:#b7791f}
+    </style>
+    <div class="bdg">
+      <div><label>Purchase price ($)</label><input id="bd_price" inputmode="numeric" oninput="bdRender()"></div>
+      <div><label>Actual T-12 NOI ($/yr)</label><input id="bd_noi" inputmode="numeric" oninput="bdRender()"></div>
+      <div><label>Units</label><input id="bd_units" inputmode="numeric" oninput="bdRender()"></div>
+      <div><label>Occupancy (%)</label><input id="bd_occ" inputmode="decimal" oninput="bdRender()"></div>
+      <div><label>Existing debt ($)</label><input id="bd_debt" inputmode="numeric" oninput="bdRender()"></div>
+      <div><label>Total down to seller (%, fee included)</label><input id="bd_down" inputmode="decimal" placeholder="20" oninput="bdRender()"></div>
+      <div><label>Wholesaler fee (% of price, 3% max)</label><input id="bd_fee" inputmode="decimal" value="3" oninput="bdRender()"></div>
+    </div>
+    <div id="bd-verdict" style="border-radius:10px;padding:12px 14px;margin:10px 0;font-size:15px;font-weight:700;"></div>
+    <div id="bd-checks"></div>
+    <div style="font-size:12px;color:#666;margin-top:10px;">Sliding scale: total down 10-17% = up to 19% of monthly NOI; 18-22% = 14%; 23-30% = 8%; unsure = 3%. Monthly NOI = T-12 NOI / 12. Terms are subject to end buyer approval.</div>
   </div>
 </div>
 </body>
