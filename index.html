@@ -6811,7 +6811,7 @@ function bdImportCode(code){
     var o=bdDecode(code); if(!o||o.v!==1) throw new Error('bad version');
     var f=function(id,v){ document.getElementById(id).value=(v===undefined||v===null)?'':v; };
     f('bd_addr',String(o.a||'').slice(0,200)); f('bd_price',o.p); f('bd_noi',o.n); f('bd_units',o.u); f('bd_occ',o.o); f('bd_debt',o.d); f('bd_down',o.dn); f('bd_fee',o.f); f('bd_pmt',o.m); f('bd_term',o.t||15); f('bd_rate',o.r||0); document.getElementById('bd_mode').value=(o.mo==='io')?'io':'po';
-    bdContact={ent:String(o.e||'').slice(0,120),nm:String(o.nm||'').slice(0,120),ph:String(o.ph||'').slice(0,60),em:String(o.em||'').slice(0,120)};
+    bdContact={ns:String(o.ns||'').slice(0,12),nv:o.nv?1:0,ent:String(o.e||'').slice(0,120),nm:String(o.nm||'').slice(0,120),ph:String(o.ph||'').slice(0,60),em:String(o.em||'').slice(0,120)};
     st.textContent='Imported.'; st.style.color='#12805c'; bdRender();
   }catch(e){ st.textContent='Could not read that deal code. Copy the whole code from the email.'; st.style.color='#b42318'; }
 }
@@ -6854,7 +6854,7 @@ function bdRender(){
   if(maxPmt!==null){ if(!isNaN(pmtIn)&&pmtIn>0){ pmt=pmtIn; } var pok=pmt<=maxPmt; add(pok?'ok':'bad', pok? 'Monthly payment '+bdMoney(pmt)+' within max '+bdMoney(maxPmt)+' ('+pct+'% of monthly NOI)' : 'Monthly payment '+bdMoney(pmt)+' is over the max '+bdMoney(maxPmt)); }
   var fits=rows.every(function(r){return r.st!=='bad';})&&pct!==null;
   box.innerHTML=rows.map(function(r){var ic=r.st==='ok'?'✓':r.st==='bad'?'✗':'!';return '<div class="bdrow bd'+r.st+'"><div class="bdic">'+ic+'</div><div>'+r.t+'</div></div>';}).join('');
-  var contact=bdContact?'<div style="font-size:12px;color:#444;margin:6px 0;">From: '+[bdContact.ent,bdContact.nm,bdContact.ph,bdContact.em].filter(Boolean).map(function(x){return x.replace(/&/g,'&amp;').replace(/</g,'&lt;');}).join(' | ')+'</div>':'';
+  var contact=bdContact?'<div style="font-size:12px;color:#444;margin:6px 0;">From: '+[bdContact.ent,bdContact.nm,bdContact.ph,bdContact.em,(bdContact.ns?'NOI source: '+bdContact.ns+(bdContact.nv?' (checked vs OM)':' (NOT checked vs OM)'):'')].filter(Boolean).map(function(x){return x.replace(/&/g,'&amp;').replace(/</g,'&lt;');}).join(' | ')+'</div>':'';
   if(fits){
     v.style.cssText+=';background:#e8f6ef;border:1px solid #12805c;color:#0d5c42;font-weight:700';
     v.innerHTML='Fits the buy box. Max monthly payment to seller: <span style="font-size:20px">'+bdMoney(noi/12*pct/100)+'</span><div style="font-size:12px;font-weight:500;margin-top:4px;">'+pct+'% of monthly NOI. Unsure: '+bdMoney(noi/12*0.03)+' (3%). Wholesaler fee: '+bdMoney(price*fee/100)+' ('+fee+'% of price).</div>';
@@ -7796,7 +7796,7 @@ window.loiOutput = function () { const id = loiActiveOutputId(); return { id: id
     <div class="bdg">
       <div style="grid-column:1/-1"><label>Property address</label><input id="bd_addr" oninput="bdRender()"></div>
       <div><label>Purchase price ($)</label><input id="bd_price" inputmode="numeric" oninput="bdRender()"></div>
-      <div><label>Actual T-12 NOI ($/yr)</label><input id="bd_noi" inputmode="numeric" oninput="bdRender()"></div>
+      <div><label>NOI ($/yr, verified vs OM)</label><input id="bd_noi" inputmode="numeric" oninput="bdRender()"></div>
       <div><label>Units</label><input id="bd_units" inputmode="numeric" oninput="bdRender()"></div>
       <div><label>Occupancy (%)</label><input id="bd_occ" inputmode="decimal" oninput="bdRender()"></div>
       <div><label>Existing debt ($)</label><input id="bd_debt" inputmode="numeric" oninput="bdRender()"></div>
