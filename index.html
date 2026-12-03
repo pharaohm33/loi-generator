@@ -6763,8 +6763,8 @@ var bdContact = null;
 function bdNum(v){ var t=String(v==null?'':v).replace(/[$,%\s]/g,''); return t===''?NaN:Number(t); }
 function bdMoney(n){ return (n<0?'-$':'$')+Math.floor(Math.abs(n)).toLocaleString('en-US'); }
 function bdBand(d){ if(d>=10&&d<18) return 19; if(d>=18&&d<23) return 14; if(d>=23&&d<=30) return 8; return null; }
-// Underwrite core: first loan auto-sized at the lowest LTV that covers day-1 cash, then DSCR, day-1 cash flow and a balloon-date sale exit check.
-var BB_A = { rate:8, amort:30, dscr:1.25, appr:3, saleCost:6, minProfit:5, points:2, tf:2.5, other:3, myFee:3, maxLtv:45, stdTerm:15 };
+// Underwrite core. Principal-only: first loan auto-sized at the lowest LTV that covers day-1 cash, then DSCR, day-1 cash flow and a balloon-date sale exit check. Interest-only: leverage is REDUCED to the highest LTV where DSCR, day-1 cash flow and the sale exit all work (most cash left in the deal), then the loan cash must cover seller cash, fees, your 3% and reserves.
+var BB_A = { rate:8, amort:30, dscr:1.25, appr:3, saleCost:6, minProfit:5, points:2, tf:2.5, other:3, myFee:3, maxLtv:45, stdTerm:15, reserveMonths:6 };
 function bbPmtPI(L,rate,yrs){ var r=rate/1200,n=yrs*12; return r===0?L/n:L*r/(1-Math.pow(1+r,-n)); }
 function bbBalPI(L,rate,yrs,mo){ var r=rate/1200,n=yrs*12; return r===0?Math.max(0,L-L/n*mo):L*(Math.pow(1+r,n)-Math.pow(1+r,mo))/(Math.pow(1+r,n)-1); }
 function bbMinCF(P){ var pts=[[1e6,0],[5e6,2000],[10e6,5000],[15e6,5000],[30e6,10000],[60e6,20000],[90e6,30000]]; if(P<=pts[0][0]) return 0; for(var k=1;k<pts.length;k++){ if(P<=pts[k][0]){ var a=pts[k-1],b=pts[k]; return a[1]+(b[1]-a[1])*(P-a[0])/(b[0]-a[0]); } } return pts[pts.length-1][1]*P/pts[pts.length-1][0]; }
@@ -6776,6 +6776,7 @@ function bbUnderwrite(d,T,A){
   A=A||BB_A; T=T||A.stdTerm; var P=d.price, s=d.down-d.fee;
   if(d.mode==='io'){ d=Object.assign({},d,{pmt:P*(1-d.down/100)*(d.rate||0)/1200}); }
   var out={pass:false,notes:[],exits:[],minYears:null};
+  if(d.mode==='io') return bbUnderwriteIO(d,T,A,out);
   var need=s+d.fee+A.myFee+A.tf+A.other;
   var ltv=Math.ceil(need/(1-A.points/100)*2)/2; out.ltv=ltv;
   if(ltv>A.maxLtv){ out.notes.push('The first loan would need '+ltv+'% LTV to cover day-1 cash, over the '+A.maxLtv+'% max.'); return out; }
@@ -6788,8 +6789,22 @@ function bbUnderwrite(d,T,A){
   out.exitOk=x.ok; out.pass=out.dscrOk&&out.cfOk&&out.exitOk;
   return out;
 }
+// Interest-only: the seller payment (d.pmt) is the interest on the whole note, so the first loan is sized DOWN until cash flow works.
+function bbUnderwriteIO(d,T,A,out){
+  var P=d.price, s=d.down-d.fee, best=null, k, l, L, p1, dscr, cf, x;
+  for(k=1;k<=Math.round(A.maxLtv*2);k++){ l=k/2; L=P*l/100; p1=bbPmtPI(L,A.rate,A.amort); dscr=(d.noi/12)/p1; cf=d.noi/12-p1-d.pmt; x=bbExit(d,L,T,A);
+    if(dscr>=A.dscr&&cf>=bbMinCF(P)&&x.ok) best={ltv:l,L:L,pmt1:p1,dscr:dscr,cf:cf,x:x}; }
+  out.cfMin=bbMinCF(P); out.principal=P*(1-d.down/100);
+  if(!best){ out.ltv=null; out.notes.push('At this interest-only rate no first loan size works: even with the leverage reduced, day-1 cash flow, debt coverage and the sale exit cannot all pass. Lower the rate or pass.'); return out; }
+  out.ltv=best.ltv; out.loan=best.L; out.pmt1=best.pmt1; out.dscr=best.dscr; out.dscrOk=true; out.cf=best.cf; out.cfOk=true; out.exits.push(best.x); out.exitOk=true;
+  for(var t=1;t<=A.stdTerm;t++){ if(bbExit(d,best.L,t,A).ok){ out.minYears=t; break; } }
+  out.cashAvail=best.L*(1-A.points/100); out.reserves=A.reserveMonths*(best.pmt1+d.pmt);
+  out.cashNeed=P*(s+d.fee+A.myFee+A.tf+A.other)/100+out.reserves; out.surplus=out.cashAvail-out.cashNeed; out.cashOk=out.surplus>=0;
+  if(!out.cashOk) out.notes.push('The first loan at this leverage ('+best.ltv+'% LTV) does not leave enough cash for the seller, the fees, your 3% and '+A.reserveMonths+' months of reserves (short by '+Math.round(-out.surplus)+').');
+  out.pass=out.cashOk; return out;
+}
 // Highest note interest rate (0.25 steps) that still passes: deferred-to-balloon rate for principal-only, or the interest-only rate (4% cap, and the payment must stay within d.bandMax).
-function bbMaxRate(d,T,A){ A=A||BB_A; var best=null, cap=d.mode==='io'?4:15; for(var r=(d.mode==='io'?0.25:0); r<=cap+1e-9; r+=0.25){ var dd=Object.assign({},d,{rate:r}); var u=bbUnderwrite(dd,T,A); var pm=dd.mode==='io'?d.price*(1-d.down/100)*r/1200:dd.pmt; if(u.pass&&(d.mode!=='io'||d.bandMax===undefined||pm<=d.bandMax)) best=r; else break; } return best; }
+function bbMaxRate(d,T,A){ A=A||BB_A; var best=null, cap=d.mode==='io'?4:15; for(var r=(d.mode==='io'?0.25:0); r<=cap+1e-9; r+=0.25){ var dd=Object.assign({},d,{rate:r}); var u=bbUnderwrite(dd,T,A); var pm=dd.mode==='io'?d.price*(1-d.down/100)*r/1200:dd.pmt; if(u.pass) best=r; else break; } return best; }
 
 function bdSetField(id,val){ var el=document.getElementById(id); if(el){ el.value=val; } }
 function bdApplyToCalculator(d,u){
@@ -6851,18 +6866,18 @@ function bdRender(){
   var sc=price*(down-fee)/100;
   if(downOk&&feeOk) add(sc>=debt?'ok':'bad', sc>=debt? 'Seller cash '+bdMoney(sc)+' (without fee) covers existing debt '+bdMoney(debt) : 'Seller cash '+bdMoney(sc)+' (without fee) does NOT cover existing debt '+bdMoney(debt));
   var pct=downOk?bdBand(down):null, maxPmt=pct===null?null:Math.floor(noi/12*pct/100), pmt=maxPmt;
-  if(maxPmt!==null){ if(!isNaN(pmtIn)&&pmtIn>0){ pmt=pmtIn; } var pok=pmt<=maxPmt; add(pok?'ok':'bad', pok? 'Monthly payment '+bdMoney(pmt)+' within max '+bdMoney(maxPmt)+' ('+pct+'% of monthly NOI)' : 'Monthly payment '+bdMoney(pmt)+' is over the max '+bdMoney(maxPmt)); }
+  if(maxPmt!==null){ if(!isNaN(pmtIn)&&pmtIn>0){ pmt=pmtIn; } var isIO=document.getElementById('bd_mode').value==='io'; if(isIO){ add('ok','Interest only: the payment comes from the rate and the leverage is reduced to fit, so the sliding-scale maximum does not apply'); } else { var pok=pmt<=maxPmt; add(pok?'ok':'bad', pok? 'Monthly payment '+bdMoney(pmt)+' within max '+bdMoney(maxPmt)+' ('+pct+'% of monthly NOI)' : 'Monthly payment '+bdMoney(pmt)+' is over the max '+bdMoney(maxPmt)); } }
   var fits=rows.every(function(r){return r.st!=='bad';})&&pct!==null;
   box.innerHTML=rows.map(function(r){var ic=r.st==='ok'?'✓':r.st==='bad'?'✗':'!';return '<div class="bdrow bd'+r.st+'"><div class="bdic">'+ic+'</div><div>'+r.t+'</div></div>';}).join('');
   var contact=bdContact?'<div style="font-size:12px;color:#444;margin:6px 0;">From: '+[bdContact.ent,bdContact.nm,bdContact.ph,bdContact.em,(bdContact.ns?'NOI source: '+bdContact.ns+(bdContact.nv?' (checked vs OM)':' (NOT checked vs OM)'):'')].filter(Boolean).map(function(x){return x.replace(/&/g,'&amp;').replace(/</g,'&lt;');}).join(' | ')+'</div>':''; if(bdContact&&bdContact.k){ var ku=bdContact.k.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); contact+='<div style="font-size:12px;margin:2px 0 6px;">Listing (internal only, not in the LOI): <a href="'+ku+'" target="_blank" rel="noopener noreferrer">'+ku+'</a></div>'; }
   if(fits){
     v.style.cssText+=';background:#e8f6ef;border:1px solid #12805c;color:#0d5c42;font-weight:700';
-    v.innerHTML='Fits the buy box. Max monthly payment to seller: <span style="font-size:20px">'+bdMoney(noi/12*pct/100)+'</span><div style="font-size:12px;font-weight:500;margin-top:4px;">'+pct+'% of monthly NOI. Unsure: '+bdMoney(noi/12*0.03)+' (3%). Wholesaler fee: '+bdMoney(price*fee/100)+' ('+fee+'% of price).</div>';
+    var ioMode=document.getElementById('bd_mode').value==='io'; v.innerHTML=ioMode?'Fits the buy box. Interest only: no payment maximum (first loan leverage is reduced to fit). Wholesaler fee: '+bdMoney(price*fee/100)+' ('+fee+'% of price).':'Fits the buy box. Max monthly payment to seller: <span style="font-size:20px">'+bdMoney(noi/12*pct/100)+'</span><div style="font-size:12px;font-weight:500;margin-top:4px;">'+pct+'% of monthly NOI. Unsure: '+bdMoney(noi/12*0.03)+' (3%). Wholesaler fee: '+bdMoney(price*fee/100)+' ('+fee+'% of price).</div>';
     var rIn=g('bd_rate'), mIn=document.getElementById('bd_mode').value==='io'?'io':'po', rate=(isNaN(rIn)||rIn<0)?0:rIn; if(mIn==='io'){ pmt=price*(1-down/100)*rate/1200; } var tIn=g('bd_term'); var d={addr:(document.getElementById('bd_addr').value||''),price:price,noi:noi,units:units,down:down,fee:fee,pmt:pmt,mode:mIn,rate:rate,bandMax:maxPmt,term:(isNaN(tIn)||tIn<1||tIn>15||Math.floor(tIn)!==tIn)?15:tIn};
-    var u=bbUnderwrite(d,d.term); if(d.mode==='io'&&(d.rate<=0||d.rate>4||d.pmt>maxPmt)){ u.pass=false; u.notes.push('Interest-only needs a rate above 0% and up to 4%, and the payment '+bdMoney(d.pmt)+' must be within the sliding-scale max '+bdMoney(maxPmt)+'.'); } bdLast={d:d,u:u};
+    var u=bbUnderwrite(d,d.term); if(d.mode==='io'&&(d.rate<=0||d.rate>4)){ u.pass=false; u.notes.push('Interest-only needs a rate above 0% and up to 4%.'); } bdLast={d:d,u:u};
     var rowsU=u.exits.map(function(x){return '<div class="bdrow bd'+(x.ok?'ok':'bad')+'"><div class="bdic">'+(x.ok?'✓':'✗')+'</div><div>Sale at balloon (year '+x.yr+'): buyer profit '+bdMoney(x.profit)+' ('+x.pct.toFixed(1)+'% of price, needs '+BB_A.minProfit+'%+)</div></div>';}).join('');
     uw.innerHTML='<div style="border-radius:10px;padding:10px 14px;margin:10px 0;font-weight:700;'+(u.pass?'background:#e8f6ef;border:1px solid #12805c;color:#0d5c42':'background:#fdf2f2;border:1px solid #b42318;color:#8a1b12')+'">Initial underwrite: '+(u.pass?'RUNS':'DOES NOT RUN')+'</div>'+
-      '<div style="font-size:12px;color:#444;margin-bottom:6px;">Internal only. Balloon term '+d.term+' yrs; shortest that works: <b>'+(u.minYears===null?'none':u.minYears+' yrs')+'</b>. Highest '+(d.mode==='io'?'interest-only':'deferred')+' rate that works: <b>'+(function(){ var m=bbMaxRate(Object.assign({},d,{rate:0,pmt:d.mode==='io'?0:d.pmt}),d.term); return m===null?'none':m+'%'; })()+'</b>. Auto first loan: <b>'+u.ltv+'% LTV</b> ('+bdMoney(u.loan||0)+') at '+BB_A.rate+'% / '+BB_A.amort+' yr, picked as the lowest LTV that covers day-1 cash. '+(u.dscr?'Debt coverage '+u.dscr.toFixed(2)+'x. Day-1 cash flow '+bdMoney(u.cf)+'/mo (min '+bdMoney(u.cfMin)+').':'')+'</div>'+rowsU+
+      '<div style="font-size:12px;color:#444;margin-bottom:6px;">Internal only. Balloon term '+d.term+' yrs; shortest that works: <b>'+(u.minYears===null?'none':u.minYears+' yrs')+'</b>. Highest '+(d.mode==='io'?'interest-only':'deferred')+' rate that works: <b>'+(function(){ var m=bbMaxRate(Object.assign({},d,{rate:0,pmt:d.mode==='io'?0:d.pmt}),d.term); return m===null?'none':m+'%'; })()+'</b>. Auto first loan: <b>'+(u.ltv===null?'none':u.ltv+'% LTV')+'</b> ('+bdMoney(u.loan||0)+') at '+BB_A.rate+'% / '+BB_A.amort+' yr, '+(d.mode==='io'?'leverage reduced to the highest LTV where debt coverage, day-1 cash flow and the sale exit work (most cash left in the deal). '+(u.cashAvail!==undefined?'Loan cash '+bdMoney(u.cashAvail)+' vs needs '+bdMoney(u.cashNeed)+' (seller cash, James fee, your '+BB_A.myFee+'%, TF '+BB_A.tf+'%, other '+BB_A.other+'%, '+BB_A.reserveMonths+' months reserves '+bdMoney(u.reserves)+'): <b>'+(u.surplus>=0?bdMoney(u.surplus)+' left':bdMoney(-u.surplus)+' short')+'</b>. ':''):'picked as the lowest LTV that covers day-1 cash. ')+(u.dscr?'Debt coverage '+u.dscr.toFixed(2)+'x. Day-1 cash flow '+bdMoney(u.cf)+'/mo (min '+bdMoney(u.cfMin)+').':'')+'</div>'+rowsU+
       (u.notes.length?'<div style="font-size:12px;color:#8a1b12;margin-top:6px;">'+u.notes.join('<br>')+'</div>':'')+contact+
       '<div style="margin-top:8px;"><button onclick="bdLoadIntoCalc()" style="background:#0b4f6c;color:#fff;border:0;border-radius:7px;padding:8px 14px;font-weight:600;cursor:pointer;">Load into calculator</button></div>';
   } else {
@@ -6870,7 +6885,7 @@ function bdRender(){
     v.innerHTML='Does not fit the buy box yet. Fix the red lines or pass.'; uw.innerHTML=contact;
   }
 }
-function bdLoadIntoCalc(){ if(!bdLast) return; bdApplyToCalculator(bdLast.d,bdLast.u); closeBdModal(); window.scrollTo({top:0,behavior:'smooth'}); }
+function bdLoadIntoCalc(){ if(!bdLast) return; if(bdLast.u.ltv===null||bdLast.u.ltv===undefined){ alert('No first loan size works for this deal at this interest only rate, so there is nothing to load. Lower the rate.'); return; } bdApplyToCalculator(bdLast.d,bdLast.u); closeBdModal(); window.scrollTo({top:0,behavior:'smooth'}); }
 (function bdAutoOpen(){ try{ var c=new URLSearchParams(location.search).get('bd'); if(c) window.addEventListener('load',function(){ openBdModal(c); }); }catch(e){} })();
 
 // ── MAO CALCULATOR ──
