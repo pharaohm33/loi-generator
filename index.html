@@ -210,7 +210,7 @@ input:focus, select:focus { border-color: #111; background: #fff; }
 .loi .toggle button.active { background: #111; color: #fff; }
 
 /* ── RIGHT PANEL — SUMMARY ── */
-.summary-panel { position: sticky; top: 24px; }
+.summary-panel { position: sticky; top: 72px; }
 
 .sum-card {
   background: #fff;
@@ -414,8 +414,25 @@ input:focus, select:focus { border-color: #111; background: #fff; }
   padding: 8px 0 2px;
 }
 
+/* ── STICKY KEY-NUMBERS BAR ── */
+.sticky-bar { position: sticky; top: 0; z-index: 60; background: #111; color: #fff; display: flex; flex-wrap: wrap; gap: 8px 32px; padding: 8px 32px; align-items: center; }
+.sticky-bar .sb-item { display: flex; flex-direction: column; line-height: 1.2; }
+.sticky-bar .sb-lbl { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: #9ca3af; }
+.sticky-bar .sb-val { font-size: 15px; font-weight: 700; }
+.sticky-bar .sb-val.pos { color: #4ade80; }
+.sticky-bar .sb-val.neg { color: #f87171; }
+
+/* ── COLLAPSIBLE INPUT CARDS ── */
+.card.collapsible > .card-title { cursor: pointer; user-select: none; }
+.card.collapsed > :not(.card-title) { display: none !important; }
+.card.collapsed > .card-title { border-bottom: none; }
+.cc-arrow { margin-left: auto; color: #9ca3af; font-size: 12px; }
+.cc-tools { display: flex; justify-content: flex-end; gap: 12px; font-size: 11px; margin-bottom: 8px; }
+.cc-tools button { background: none; border: none; color: #6b7280; font-size: 11px; font-weight: 600; cursor: pointer; text-decoration: underline; }
+
 /* ── PRINT ── */
 @media print {
+  .sticky-bar, .cc-tools,
   .top-bar, .page > div:first-child, .btn-generate,
   .screenshot-note, .loi-doc-header { display: none !important; }
   .page { display: block; padding: 0; }
@@ -455,6 +472,13 @@ input:focus, select:focus { border-color: #111; background: #fff; }
     </svg>
     Share
   </button>
+</div>
+
+<div class="sticky-bar" id="sticky-bar">
+  <div class="sb-item"><span class="sb-lbl">Purchase Price</span><span class="sb-val" id="sb-price">—</span></div>
+  <div class="sb-item"><span class="sb-lbl">In-Place Cap Rate</span><span class="sb-val" id="sb-cap">—</span></div>
+  <div class="sb-item"><span class="sb-lbl" id="sb-dscr-lbl">DSCR</span><span class="sb-val" id="sb-dscr">—</span></div>
+  <div class="sb-item"><span class="sb-lbl" id="sb-cash-lbl">Cash Back to Buyer</span><span class="sb-val" id="sb-cash">—</span></div>
 </div>
 
 <div class="page">
@@ -2746,7 +2770,6 @@ function recalc() {
   set('s-cac2',    noSellerCarry ? fm(pp) + ' (100.0%)' : fm(cac) + ' (' + fp(cac / (pp || 1), 1) + ')');
   set('s-basis', fm(basis));
   set('s-cltv', asIsVal > 0 ? fp((maxLoan + carry) / asIsVal, 1) + ' at closing' : '—');
-  { const el = document.getElementById('s-cltv'); if (el) el.style.color = asIsVal > 0 && (maxLoan + carry) > asIsVal ? '#dc2626' : ''; }
 
   set('s-max-loan', fm(maxLoan));
   set('s-sr-detail', isHM
@@ -2843,7 +2866,7 @@ function recalc() {
   const cbLabel = document.getElementById('cashback-label');
   const cbNote  = document.getElementById('cashback-note');
 
-  if (buyerNet >= 0) {
+  if (Math.round(buyerNet) > 0) {
     cbEl.textContent    = '+' + fm(buyerNet);
     cbEl.style.color    = '#15803d';
     cbRow.style.background = '#f0fdf4';
@@ -2853,11 +2876,12 @@ function recalc() {
       : `+${fm(buyerNet)} returned to buyer at closing`;
     cbNote.style.color  = '#166534';
   } else {
-    cbEl.textContent    = fm(buyerNet);
+    const noCashBack = Math.round(buyerNet) === 0;
+    cbEl.textContent    = noCashBack ? '$0' : fm(buyerNet);
     cbEl.style.color    = '#dc2626';
     cbRow.style.background = '#fff1f2';
-    cbLabel.textContent = 'Cash Needed from Buyer';
-    cbNote.textContent  = `Buyer must bring ${fm(cashNeeded)} to close`;
+    cbLabel.textContent = noCashBack ? 'No Cash Back to Buyer' : 'Cash Needed from Buyer';
+    cbNote.textContent  = noCashBack ? 'No cash back to the buyer at closing' : `Buyer must bring ${fm(cashNeeded)} to close`;
     cbNote.style.color  = '#9f1239';
   }
 
@@ -7750,7 +7774,7 @@ function loadFromURL() {
   else if (p.has('res_maint_pct') && p.get('res_maint_pct')) onResMaintInput('pct');
 }
 
-document.querySelectorAll('input, select').forEach(el => el.addEventListener('input', recalc));
+document.querySelectorAll('input, select').forEach(el => el.addEventListener('input', () => recalc()));
 loadFromURL();
 recalc();
 
@@ -7871,5 +7895,68 @@ window.loiOutput = function () { const id = loiActiveOutputId(); return { id: id
     <div style="font-size:12px;color:#666;margin-top:10px;">Sliding scale: total down 10-17% = up to 19% of monthly NOI; 18-22% = 14%; 23-30% = 8%; unsure = 3%. Monthly NOI = T-12 NOI / 12. Terms are subject to end buyer approval.</div>
   </div>
 </div>
+<script>
+// Sticky key-numbers bar: mirrors the summary panel so the main numbers stay visible while scrolling
+function updateStickyBar() {
+  const t = id => { const el = document.getElementById(id); return el ? el.textContent : '—'; };
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  set('sb-price', t('s-pp'));
+  set('sb-cap', t('s-cap-price'));
+  set('sb-dscr-lbl', t('s-dscr-lbl'));
+  set('sb-dscr', t('s-dscr'));
+  set('sb-cash-lbl', t('cashback-label'));
+  const cash = document.getElementById('sb-cash');
+  const src = document.getElementById('s-cashback');
+  if (cash && src) {
+    cash.textContent = src.textContent;
+    cash.className = 'sb-val ' + (src.textContent.trim().startsWith('+') ? 'pos' : 'neg');
+  }
+}
+{
+  const _recalcInner = recalc;
+  recalc = function () { _recalcInner.apply(this, arguments); updateStickyBar(); };
+  updateStickyBar();
+}
+
+// Collapsible input cards (open/closed state remembered in this browser)
+(function () {
+  const KEY = 'loi_collapsed_cards';
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) {}
+  const col = document.querySelector('.inputs-col');
+  if (!col) return;
+  const cards = [...col.querySelectorAll(':scope > .card')].filter(c => {
+    const t = c.querySelector(':scope > .card-title');
+    return t && !t.hasAttribute('onclick');   // the Bridge card already has its own toggle
+  });
+  const keyOf = c => c.querySelector(':scope > .card-title').childNodes[0].textContent.trim() || c.id;
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(cards.filter(c => c.classList.contains('collapsed')).map(keyOf))); } catch (e) {} };
+  const setState = (c, collapsed) => { c.classList.toggle('collapsed', collapsed); c.querySelector('.cc-arrow').textContent = collapsed ? '▸' : '▾'; };
+  cards.forEach(c => {
+    const title = c.querySelector(':scope > .card-title');
+    c.classList.add('collapsible');
+    const arrow = document.createElement('span');
+    arrow.className = 'cc-arrow';
+    if ([...title.children].some(ch => ch.style.marginLeft === 'auto')) arrow.style.marginLeft = '8px';
+    title.appendChild(arrow);
+    setState(c, saved.includes(keyOf(c)));
+    title.addEventListener('click', e => {
+      if (e.target.closest('button, input, select, a, label')) return;
+      setState(c, !c.classList.contains('collapsed'));
+      persist();
+    });
+  });
+  const tools = document.createElement('div');
+  tools.className = 'cc-tools';
+  tools.innerHTML = '<button type="button" data-all="collapse">Collapse all</button><button type="button" data-all="expand">Expand all</button>';
+  tools.addEventListener('click', e => {
+    const b = e.target.closest('button[data-all]');
+    if (!b) return;
+    cards.forEach(c => setState(c, b.dataset.all === 'collapse'));
+    persist();
+  });
+  col.insertBefore(tools, col.firstChild);
+})();
+</script>
 </body>
 </html>
