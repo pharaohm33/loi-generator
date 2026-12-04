@@ -1364,6 +1364,10 @@ input:focus, select:focus { border-color: #111; background: #fff; }
     </div>
     <div class="sum-body">
       <div class="sum-row"><span class="lbl">NOI (Annual)</span><span class="val" id="s-noi">—</span></div>
+      <div class="sum-row"><span class="lbl">In-Place Cap Rate (NOI ÷ Price)</span><span class="val" id="s-cap-price">—</span></div>
+      <div class="sum-row" id="s-cap-asis-row" style="display:none"><span class="lbl">Cap Rate on As-Is Value</span><span class="val" id="s-cap-asis">—</span></div>
+      <div class="sum-row" id="s-cap-pf-row" style="display:none"><span class="lbl">Proforma Cap Rate (on Price)</span><span class="val" id="s-cap-pf">—</span></div>
+      <div class="sum-row" id="s-ppu-row" style="display:none"><span class="lbl">Price per Unit</span><span class="val" id="s-ppu">—</span></div>
       <div class="sum-row"><span class="lbl">Appraised / ARV</span><span class="val" id="s-arv">—</span></div>
       <div class="sum-row"><span class="lbl">Equity Spread</span><span class="val" id="s-equity">—</span></div>
     </div>
@@ -1376,6 +1380,7 @@ input:focus, select:focus { border-color: #111; background: #fff; }
       <div class="sum-row"><span class="lbl" id="s-sr-loan-lbl">DSCR 1st</span><span class="val" id="s-sr-loan">—</span></div>
       <div class="sum-row loi-row" id="s-carry2-row"><span class="lbl">Seller Carry</span><span class="val" id="s-carry2">—</span></div>
       <div class="sum-row loi-row"><span class="lbl" id="s-cac2-lbl">Seller Cash / DP</span><span class="val" id="s-cac2">—</span></div>
+      <div class="sum-row"><span class="lbl">Combined Debt ÷ As-Is Value</span><span class="val" id="s-cltv">—</span></div>
       <div class="sum-row"><span class="lbl">Total Project Basis</span><span class="val" id="s-basis">—</span></div>
     </div>
   </div>
@@ -2359,10 +2364,10 @@ const set = (id, v) => { const el = document.getElementById(id); if (el) el.text
 
 function fm(v, d=0) {
   if (v == null || isNaN(v)) return '—';
-  return '$' + Math.round(v).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+  return (v < 0 && Math.round(v) !== 0 ? '-' : '') + '$' + Math.abs(Math.round(v)).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
 }
 function fmd(v) {
-  return '$' + (+v).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  return (v < 0 ? '-' : '') + '$' + Math.abs(+v).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 }
 function fp(r, d=2) { return (r * 100).toFixed(d) + '%'; }
 
@@ -2696,6 +2701,15 @@ function recalc() {
 
   set('s-pp', fm(pp)); set('s-cac', fm(cac)); set('s-carry', fm(carry));
   set('s-noi', fm(noiAn) + '/yr');
+  const capOf = (n, base) => (n > 0 && base > 0) ? fp(n / base) : '—';
+  set('s-cap-price', capOf(noiAn, pp));
+  const showRow = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+  showRow('s-cap-asis-row', noiAn > 0 && Math.abs(asIsVal - pp) > pp * 0.005);
+  set('s-cap-asis', capOf(noiAn, asIsVal));
+  showRow('s-cap-pf-row', hasProforma);
+  set('s-cap-pf', capOf(noiProforma, pp));
+  showRow('s-ppu-row', units > 0 && pp > 0);
+  set('s-ppu', fm(pp / (units || 1)) + '/unit');
   set('s-arv', arvRaw > 0 ? fm(arv) + ' (ARV)' : fm(asIsVal) + ' (as-is)');
   set('s-equity', fm(asIsVal - pp) + ' (' + fp((asIsVal - pp) / (pp || 1), 1) + ')');
 
@@ -2731,6 +2745,8 @@ function recalc() {
   set('s-carry2',  fm(carry)   + ' (' + fp(carry / (pp || 1), 1) + ')');
   set('s-cac2',    noSellerCarry ? fm(pp) + ' (100.0%)' : fm(cac) + ' (' + fp(cac / (pp || 1), 1) + ')');
   set('s-basis', fm(basis));
+  set('s-cltv', asIsVal > 0 ? fp((maxLoan + carry) / asIsVal, 1) + ' at closing' : '—');
+  { const el = document.getElementById('s-cltv'); if (el) el.style.color = asIsVal > 0 && (maxLoan + carry) > asIsVal ? '#dc2626' : ''; }
 
   set('s-max-loan', fm(maxLoan));
   set('s-sr-detail', isHM
