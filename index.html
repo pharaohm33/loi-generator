@@ -479,6 +479,7 @@ input:focus, select:focus { border-color: #111; background: #fff; }
   <div class="sb-item"><span class="sb-lbl">In-Place Cap Rate</span><span class="sb-val" id="sb-cap">—</span></div>
   <div class="sb-item"><span class="sb-lbl" id="sb-dscr-lbl">DSCR</span><span class="sb-val" id="sb-dscr">—</span></div>
   <div class="sb-item"><span class="sb-lbl" id="sb-cash-lbl">Cash Back to Buyer</span><span class="sb-val" id="sb-cash">—</span></div>
+  <div class="sb-item"><span class="sb-lbl">Acq / Bird Dog Fee</span><span class="sb-val" id="sb-acq">—</span></div>
 </div>
 
 <div class="page">
@@ -7902,6 +7903,7 @@ function updateStickyBar() {
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   set('sb-price', t('s-pp'));
   set('sb-cap', t('s-cap-price'));
+  set('sb-acq', t('s-acq'));
   set('sb-dscr-lbl', t('s-dscr-lbl'));
   set('sb-dscr', t('s-dscr'));
   set('sb-cash-lbl', t('cashback-label'));
